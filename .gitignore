@@ -22,3 +22,10 @@ sparkle_private_key*
 # Xcode user state (if opened in Xcode)
 xcuserdata/
 *.xcuserstate
+
+# Windows / .NET build artifacts (windows/ project)
+windows/**/bin/
+windows/**/obj/
+windows/**/.vs/
+*.user
+*.suo
