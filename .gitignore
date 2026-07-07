@@ -23,5 +23,11 @@ sparkle_private_key*
 xcuserdata/
 *.xcuserstate
 
+# Windows / .NET build artifacts (windows/ project)
+windows/**/bin/
+windows/**/obj/
+windows/**/.vs/
+*.user
+*.suo
 
 .claude
