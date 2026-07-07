@@ -128,7 +128,8 @@ struct AnnotationLayer: View {
             // inline editor supplies its own bubble + placeholder while typing.
             if !a.text.isEmpty {
                 TooltipBubble(text: a.text, color: a.color, scale: scale,
-                              fontSize: max(13, a.strokeWidth * 2.0) * scale)
+                              fontSize: max(13, a.strokeWidth * 2.0) * scale,
+                              tailSide: a.tailSide)
                     .offset(x: p.x, y: p.y)
             }
         case .step:
@@ -146,47 +147,129 @@ struct AnnotationLayer: View {
     }
 }
 
-/// A rounded callout bubble with a small pointer tail at the bottom-left,
-/// anchored so its top-left sits at the annotation's `start` point. Shared by
-/// the live editor and the exporter via `AnnotationLayer`.
+/// A white callout bubble with a colored border and a pointer tail on one side,
+/// anchored so its top-left sits at the annotation's `start` point. The tail
+/// side is set by `tailSide`. Shared by the live editor and the exporter.
 struct TooltipBubble: View {
     let text: String
     let color: Color
     let scale: CGFloat
     let fontSize: CGFloat
+    var tailSide: TailSide = .top
 
     var body: some View {
+        let shape = TooltipBubbleShape(cornerRadius: 8 * scale,
+                                       tailWidth: 12 * scale,
+                                       tailHeight: 7 * scale,
+                                       tailInset: 16 * scale,
+                                       tailSide: tailSide)
         Text(text.isEmpty ? " " : text)
             .font(.system(size: fontSize, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(TooltipBubble.textColor)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 260 * scale, alignment: .leading)
             .padding(.horizontal, 10 * scale)
             .padding(.vertical, 7 * scale)
-            .background(
-                RoundedRectangle(cornerRadius: 8 * scale)
-                    .fill(color)
-            )
-            .overlay(alignment: .bottomLeading) {
-                // Pointer tail pointing down from the bubble's lower-left.
-                Triangle()
-                    .fill(color)
-                    .frame(width: 12 * scale, height: 7 * scale)
-                    .offset(x: 14 * scale, y: 6 * scale)
-            }
+            .padding(tailSide.edge, 7 * scale)   // room for the tail on its side
+            .background(shape.fill(Color.white))
+            .overlay(shape.stroke(color, lineWidth: 1.5 * scale))
             .shadow(color: .black.opacity(0.22), radius: 4 * scale, y: 2 * scale)
+    }
+
+    /// Near-black label color; the accent color is reserved for the border.
+    static let textColor = Color(hex: 0x1d1d1f)
+}
+
+extension TailSide {
+    /// The layout edge the tail juts out from (for reserving body padding).
+    var edge: Edge.Set {
+        switch self {
+        case .top:    return .top
+        case .bottom: return .bottom
+        case .left:   return .leading
+        case .right:  return .trailing
+        }
     }
 }
 
-/// Downward-pointing triangle used for the tooltip's tail.
-private struct Triangle: Shape {
+/// A rounded rectangle with a triangular pointer tail on one side, traced as one
+/// continuous outline so the border flows seamlessly around the tail. The tail
+/// occupies a `tailHeight` strip on `tailSide`; the rounded body fills the rest.
+struct TooltipBubbleShape: Shape {
+    var cornerRadius: CGFloat
+    var tailWidth: CGFloat
+    var tailHeight: CGFloat
+    var tailInset: CGFloat        // gap from the near corner to the tail's base
+    var tailSide: TailSide = .top
+
     func path(in rect: CGRect) -> Path {
+        let r = cornerRadius
+
+        // The rounded body is the full rect inset by the tail strip on its side.
+        var body = rect
+        switch tailSide {
+        case .top:    body.origin.y += tailHeight; body.size.height -= tailHeight
+        case .bottom: body.size.height -= tailHeight
+        case .left:   body.origin.x += tailHeight; body.size.width -= tailHeight
+        case .right:  body.size.width -= tailHeight
+        }
+
         var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        // Trace the body clockwise, injecting the tail bump on its edge.
+        p.move(to: CGPoint(x: body.minX + r, y: body.minY))
+        addTail(&p, edge: .top, rect: rect, body: body)
+        p.addLine(to: CGPoint(x: body.maxX - r, y: body.minY))
+        p.addArc(center: CGPoint(x: body.maxX - r, y: body.minY + r), radius: r,
+                 startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        addTail(&p, edge: .right, rect: rect, body: body)
+        p.addLine(to: CGPoint(x: body.maxX, y: body.maxY - r))
+        p.addArc(center: CGPoint(x: body.maxX - r, y: body.maxY - r), radius: r,
+                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        addTail(&p, edge: .bottom, rect: rect, body: body)
+        p.addLine(to: CGPoint(x: body.minX + r, y: body.maxY))
+        p.addArc(center: CGPoint(x: body.minX + r, y: body.maxY - r), radius: r,
+                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        addTail(&p, edge: .left, rect: rect, body: body)
+        p.addLine(to: CGPoint(x: body.minX, y: body.minY + r))
+        p.addArc(center: CGPoint(x: body.minX + r, y: body.minY + r), radius: r,
+                 startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
         p.closeSubpath()
         return p
+    }
+
+    /// Inserts the tail (base → apex → base) into the outline when `edge` is the
+    /// tail side; the pen is walking this edge clockwise, so bases are ordered
+    /// along the walk direction and the apex points outward to `rect`'s edge.
+    private func addTail(_ p: inout Path, edge: TailSide, rect: CGRect, body: CGRect) {
+        guard edge == tailSide else { return }
+        let r = cornerRadius
+        // Keep the tail's base within the straight run of its edge (between the
+        // rounded corners) so the outline stays valid even for tiny bubbles.
+        func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            min(max(v, lo), max(lo, hi))
+        }
+        switch edge {
+        case .top:
+            let x = clamp(body.minX + tailInset, body.minX + r, body.maxX - r - tailWidth)
+            p.addLine(to: CGPoint(x: x, y: body.minY))
+            p.addLine(to: CGPoint(x: x + tailWidth / 2, y: rect.minY))
+            p.addLine(to: CGPoint(x: x + tailWidth, y: body.minY))
+        case .right:
+            let y = clamp(body.minY + tailInset, body.minY + r, body.maxY - r - tailWidth)
+            p.addLine(to: CGPoint(x: body.maxX, y: y))
+            p.addLine(to: CGPoint(x: rect.maxX, y: y + tailWidth / 2))
+            p.addLine(to: CGPoint(x: body.maxX, y: y + tailWidth))
+        case .bottom:
+            let x = clamp(body.maxX - tailInset, body.minX + r + tailWidth, body.maxX - r)
+            p.addLine(to: CGPoint(x: x, y: body.maxY))
+            p.addLine(to: CGPoint(x: x - tailWidth / 2, y: rect.maxY))
+            p.addLine(to: CGPoint(x: x - tailWidth, y: body.maxY))
+        case .left:
+            let y = clamp(body.maxY - tailInset, body.minY + r + tailWidth, body.maxY - r)
+            p.addLine(to: CGPoint(x: body.minX, y: y))
+            p.addLine(to: CGPoint(x: rect.minX, y: y - tailWidth / 2))
+            p.addLine(to: CGPoint(x: body.minX, y: y - tailWidth))
+        }
     }
 }
 

@@ -29,3 +29,5 @@ windows/**/obj/
 windows/**/.vs/
 *.user
 *.suo
+
+.claude

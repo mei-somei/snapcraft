@@ -19,6 +19,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     private var windows: Set<NSWindow> = []
     private weak var settingsWindow: NSWindow?
+    private weak var historyWindow: NSWindow?
 
     // MARK: Editor
 
@@ -57,10 +58,27 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
         let root = SettingsView().environmentObject(settings)
         let host = NSHostingController(rootView: root)
-        let window = makeWindow(content: host, size: NSSize(width: 880, height: 640),
+        let window = makeWindow(content: host, size: NSSize(width: 1080, height: 760),
                                 title: "SnapCraft Settings")
-        window.minSize = NSSize(width: 720, height: 520)
+        window.minSize = NSSize(width: 820, height: 560)
         settingsWindow = window
+        present(window)
+    }
+
+    // MARK: History
+
+    func openHistory(history: ClipboardHistory, actions: HistoryActions) {
+        if let existing = historyWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let root = HistoryView(history: history, actions: actions)
+        let host = NSHostingController(rootView: root)
+        let window = makeWindow(content: host, size: NSSize(width: 1040, height: 720),
+                                title: "Clipboard History")
+        window.minSize = NSSize(width: 640, height: 440)
+        historyWindow = window
         present(window)
     }
 
@@ -104,6 +122,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.title = title
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        // Assigning the controller resizes the window to the SwiftUI view's
+        // fitting size (small, since the roots use flexible frames), so force
+        // the intended content size back afterwards.
+        window.setContentSize(size)
         window.center()
         window.delegate = self
         return window
