@@ -27,6 +27,7 @@ xcuserdata/
 windows/**/bin/
 windows/**/obj/
 windows/**/.vs/
+windows/dist/
 *.user
 *.suo
 
