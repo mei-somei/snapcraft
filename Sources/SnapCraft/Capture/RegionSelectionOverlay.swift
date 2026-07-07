@@ -14,45 +14,62 @@ final class RegionSelectionOverlay {
         let window: SCWindow?     // set in window mode
     }
 
-    private var window: NSWindow?
+    private var windows: [NSWindow] = []
     private var monitor: Any?
     private var globalMonitor: Any?
     private var completion: ((Result?) -> Void)?
 
-    /// Present the overlay on the screen under the cursor.
+    /// Present an overlay on *every* screen so the region/window can be picked on
+    /// any display, not just the one under the cursor. Each screen gets its own
+    /// borderless window; whichever one the drag finishes in reports the result.
     func begin(mode: Mode,
-               windows: [SCWindow] = [],
+               windows scWindows: [SCWindow] = [],
                completion: @escaping (Result?) -> Void) {
         self.completion = completion
 
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
+        for screen in NSScreen.screens {
+            // A plain borderless NSWindow refuses to become key, which kills
+            // keyboard focus (Escape) and makes mouse routing unreliable. Use a
+            // subclass that opts back in so the overlay actually receives events.
+            //
+            // When a `screen:` is supplied, the initializer treats `contentRect`
+            // as *screen-local*, so passing a global frame double-counts the
+            // screen origin and lands the window half-off any display whose
+            // origin isn't (0,0). Build it screen-local, then place it globally.
+            let localRect = NSRect(origin: .zero, size: screen.frame.size)
+            let win = KeyableOverlayWindow(contentRect: localRect, styleMask: .borderless,
+                                           backing: .buffered, defer: false, screen: screen)
+            win.setFrame(screen.frame, display: false)
+            win.level = .screenSaver
+            win.backgroundColor = .clear
+            win.isOpaque = false
+            win.hasShadow = false
+            win.ignoresMouseEvents = false
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
-        // A plain borderless NSWindow refuses to become key, which kills keyboard
-        // focus (Escape) and makes mouse routing unreliable. Use a subclass that
-        // opts back in so the overlay actually receives events.
-        let win = KeyableOverlayWindow(contentRect: screen.frame, styleMask: .borderless,
-                                       backing: .buffered, defer: false, screen: screen)
-        win.level = .screenSaver
-        win.backgroundColor = .clear
-        win.isOpaque = false
-        win.hasShadow = false
-        win.ignoresMouseEvents = false
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-
-        let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.mode = mode
-        view.screenWindows = windows
-        view.screenFrame = screen.frame
-        view.onFinish = { [weak self] rect, scWindow in
-            self?.finish(Result(screen: screen, rect: rect, window: scWindow))
+            let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            view.mode = mode
+            view.screenWindows = scWindows
+            view.screenFrame = screen.frame
+            view.onFinish = { [weak self] rect, scWindow in
+                self?.finish(Result(screen: screen, rect: rect, window: scWindow))
+            }
+            view.onCancel = { [weak self] in self?.finish(nil) }
+            win.contentView = view
+            win.orderFrontRegardless()
+            windows.append(win)
         }
-        view.onCancel = { [weak self] in self?.finish(nil) }
-        win.contentView = view
 
-        win.makeKeyAndOrderFront(nil)
+        // Key the window under the cursor so keyboard focus lands on the screen
+        // the user is most likely to start on.
+        let mouse = NSEvent.mouseLocation
+        let keyIndex = NSScreen.screens.firstIndex { $0.frame.contains(mouse) } ?? 0
+        if windows.indices.contains(keyIndex) {
+            let win = windows[keyIndex]
+            win.makeKeyAndOrderFront(nil)
+            win.makeFirstResponder(win.contentView)
+        }
         NSApp.activate(ignoringOtherApps: true)
-        win.makeFirstResponder(view)
         NSCursor.crosshair.push()
 
         // Circuit breaker: Escape always tears the overlay down.
@@ -67,16 +84,14 @@ final class RegionSelectionOverlay {
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { self?.finish(nil) }
         }
-
-        self.window = win
     }
 
     private func finish(_ result: Result?) {
         NSCursor.pop()
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor); self.globalMonitor = nil }
-        window?.orderOut(nil)
-        window = nil
+        windows.forEach { $0.orderOut(nil) }
+        windows.removeAll()
         let done = completion
         completion = nil
         done?(result)

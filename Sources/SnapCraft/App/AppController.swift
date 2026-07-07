@@ -11,13 +11,18 @@ final class AppController: ObservableObject {
     private let capture: CaptureController
     private let hotKeys = HotKeyManager()
     private let windows = WindowManager()
+    private let history = ClipboardHistory.shared
 
     /// Most recent editor, used by the "pin last capture" hot key.
     private weak var lastEditor: EditorViewModel?
 
     init() {
         capture = CaptureController(settings: settings)
-        capture.onCapture = { [weak self] in self?.presentEditor(for: $0) }
+        capture.onCapture = { [weak self] captured in
+            // Record the raw capture in the history gallery, then edit it.
+            self?.history.record(captured)
+            self?.presentEditor(for: captured)
+        }
 
         hotKeys.onTrigger = { [weak self] kind in self?.handle(kind) }
         hotKeys.register(settings.shortcuts)
@@ -36,12 +41,30 @@ final class AppController: ObservableObject {
 
     func openSettings() { windows.openSettings(settings: settings) }
 
+    func openHistory() {
+        let actions = HistoryActions(
+            copy: { [weak self] item in self?.copyFromHistory(item) },
+            open: { [weak self] item in self?.presentEditor(for: item.asCapture,
+                                                             historyID: item.id) },
+            save: { [weak self] item in self?.saveFromHistory(item) }
+        )
+        windows.openHistory(history: history, actions: actions)
+    }
+
+    private func copyFromHistory(_ item: HistoryItem) {
+        Exporter.copyToClipboard(capture: item.asCapture, annotations: [])
+    }
+
+    private func saveFromHistory(_ item: HistoryItem) {
+        Exporter.saveWithPanel(capture: item.asCapture, annotations: [], settings: settings)
+    }
+
     // MARK: Editor presentation
 
-    private func presentEditor(for capture: CapturedImage) {
+    private func presentEditor(for capture: CapturedImage, historyID: UUID? = nil) {
         let inPlaceFrame = capture.screenFrame
         let vm = EditorViewModel(capture: capture, accent: settings.accent.color,
-                                 inPlace: inPlaceFrame != nil)
+                                 inPlace: inPlaceFrame != nil, historyID: historyID)
         lastEditor = vm
 
         // The floating in-place layer dismisses itself once the user copies or
@@ -69,6 +92,7 @@ final class AppController: ObservableObject {
     private func copy(_ vm: EditorViewModel?) {
         guard let vm else { return }
         Exporter.copyToClipboard(capture: vm.capture, annotations: vm.annotations)
+        syncHistory(vm)
         vm.statusText = "Copied to clipboard"
     }
 
@@ -76,6 +100,7 @@ final class AppController: ObservableObject {
         guard let vm else { return }
         if let url = Exporter.saveToFile(capture: vm.capture, annotations: vm.annotations,
                                          settings: settings) {
+            syncHistory(vm)
             vm.statusText = "Saved · \(url.lastPathComponent)"
         } else {
             vm.statusText = "Save failed"
@@ -85,12 +110,23 @@ final class AppController: ObservableObject {
     private func saveAs(_ vm: EditorViewModel?) {
         guard let vm else { return }
         Exporter.saveWithPanel(capture: vm.capture, annotations: vm.annotations, settings: settings)
+        syncHistory(vm)
     }
 
     private func pin(_ vm: EditorViewModel?) {
         guard let vm else { return }
         let composite = Exporter.composite(capture: vm.capture, annotations: vm.annotations)
+        syncHistory(vm, composite: composite)
         windows.openPin(image: composite)
+    }
+
+    /// Push the annotated (flattened) capture back into the history gallery so
+    /// the stored entry reflects what the user actually exported, not the raw
+    /// screenshot. Reuses an already-built composite when the caller has one.
+    private func syncHistory(_ vm: EditorViewModel, composite: NSImage? = nil) {
+        let image = composite ?? Exporter.composite(capture: vm.capture,
+                                                     annotations: vm.annotations)
+        history.update(id: vm.historyID, image: image, caption: vm.capture.caption)
     }
 
     private func pinLastCapture() {

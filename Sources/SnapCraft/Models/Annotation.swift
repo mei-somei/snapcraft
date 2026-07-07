@@ -31,12 +31,25 @@ struct Annotation: Identifiable {
     // Tool-specific payloads.
     var text: String = ""
     var stepNumber: Int = 1
+    var tailSide: TailSide = .top   // tooltip pointer direction
 
     var rect: CGRect {
         CGRect(x: min(start.x, end.x),
                y: min(start.y, end.y),
                width: abs(end.x - start.x),
                height: abs(end.y - start.y))
+    }
+}
+
+/// Which side a tooltip's pointer tail sticks out from. Cycled by the flip
+/// button in the contextual bar.
+enum TailSide: CaseIterable {
+    case top, right, bottom, left
+
+    /// Next side in the flip cycle: up → right → down → left → up.
+    var next: TailSide {
+        let all = TailSide.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
     }
 }
 

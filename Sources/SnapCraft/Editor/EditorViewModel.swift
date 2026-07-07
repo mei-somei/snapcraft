@@ -8,6 +8,11 @@ final class EditorViewModel: ObservableObject {
 
     @Published var capture: CapturedImage
 
+    /// Identity of this capture's entry in the clipboard history. Held
+    /// separately from `capture.id` because a crop replaces `capture` with a new
+    /// value; this keeps the link to the history gallery stable across edits.
+    let historyID: UUID
+
     /// When true the editor is shown as an in-place layer the exact size of the
     /// captured region; the image fills the window 1:1 and only the tool
     /// clusters float on top.
@@ -34,8 +39,10 @@ final class EditorViewModel: ObservableObject {
     private var undoStack: [[Annotation]] = []
     private var redoStack: [[Annotation]] = []
 
-    init(capture: CapturedImage, accent: Color, inPlace: Bool = false) {
+    init(capture: CapturedImage, accent: Color, inPlace: Bool = false,
+         historyID: UUID? = nil) {
         self.capture = capture
+        self.historyID = historyID ?? capture.id
         self.color = accent
         self.inPlace = inPlace
         if inPlace { self.zoom = 1.0 }   // 1:1 so the image fills the region exactly

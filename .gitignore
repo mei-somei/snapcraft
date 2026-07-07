@@ -22,3 +22,6 @@ sparkle_private_key*
 # Xcode user state (if opened in Xcode)
 xcuserdata/
 *.xcuserstate
+
+
+.claude

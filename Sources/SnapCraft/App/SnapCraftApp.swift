@@ -24,6 +24,7 @@ private struct MenuBarContent: View {
             Button(menuTitle(kind)) { controller.handle(kind) }
         }
         Divider()
+        Button("Clipboard History…") { controller.openHistory() }
         Button("Settings…") { controller.openSettings() }
         Button("Check for Updates…") { updater.checkForUpdates() }
             .disabled(!updater.canCheckForUpdates)
