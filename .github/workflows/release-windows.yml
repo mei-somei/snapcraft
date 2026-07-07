@@ -1,0 +1,77 @@
+name: Release (Windows)
+
+# Triggered by pushing a `win-v*` tag (e.g. win-v1.0.0). Also runnable
+# manually from the Actions UI for testing or off-branch hotfixes.
+# The macOS release lives elsewhere — its signing keys are Keychain-bound
+# and can't run on a hosted runner.
+
+on:
+  push:
+    tags:
+      - 'win-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (e.g. 1.0.0). If empty, uses csproj <Version>."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/win-v*') {
+            $v = $env:GITHUB_REF -replace '^refs/tags/win-v',''
+          } elseif ($env:INPUT_VERSION) {
+            $v = $env:INPUT_VERSION
+          } else {
+            [xml]$xml = Get-Content windows/SnapCraft/SnapCraft.csproj
+            $v = ($xml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).ToString().Trim()
+          }
+          if (-not $v) { throw "Could not resolve version" }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $prerelease = if ($v -match '-') { 'true' } else { 'false' }
+          "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved version: $v (prerelease: $prerelease)"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+
+      - name: Build self-contained
+        shell: pwsh
+        run: ./windows/scripts/release.ps1 -Version ${{ steps.ver.outputs.version }}
+
+      - name: Build framework-dependent
+        shell: pwsh
+        run: ./windows/scripts/release.ps1 -Version ${{ steps.ver.outputs.version }} -FrameworkDependent -KeepDist
+
+      - name: List artifacts
+        shell: pwsh
+        run: Get-ChildItem windows/dist | Format-Table Name, Length -AutoSize
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('win-v{0}', steps.ver.outputs.version) }}
+          name: "SnapCraft for Windows ${{ steps.ver.outputs.version }}"
+          generate_release_notes: true
+          prerelease: ${{ steps.ver.outputs.prerelease == 'true' }}
+          files: |
+            windows/dist/SnapCraft-*.exe
+            windows/dist/SnapCraft-Windows-*.zip
